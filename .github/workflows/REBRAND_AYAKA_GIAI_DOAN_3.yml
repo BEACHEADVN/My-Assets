@@ -1,0 +1,124 @@
+name: REBRAND AYAKA (GIAI DOAN 3)
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Nhánh sẽ rebrand"
+        required: true
+        default: "dev"
+        type: choice
+        options:
+          - "dev"
+          - "beta"
+          - "canary"
+          - "stable"
+
+jobs:
+  rebrand-ayaka:
+    name: REBRAND AYAKA (${{ inputs.branch }})
+    runs-on: ubuntu-latest
+    steps:
+      # 1. Checkout repo Ayaka (nhánh được chọn)
+      - name: Checkout repo Ayaka
+        uses: actions/checkout@v4
+        with:
+          repository: BEACHEADVN/Ayaka
+          token: ${{ secrets.GH_PAT }}
+          path: ayaka_repo
+          ref: ${{ inputs.branch }}
+          fetch-depth: 0
+
+      # 2. Thực hiện rebrand (Giai đoạn 3)
+      - name: REBRAND (applicationId + app_name + APK + keystore)
+        run: |
+          cd ayaka_repo
+
+          BRANCH="${{ inputs.branch }}"
+          echo ">>> Rebrand nhánh: $BRANCH"
+
+          # --- 1. Application ID (giữ namespace com.rifsxd.ksunext) ---
+          # Chèn block defaultConfig { applicationId } ngay sau dòng namespace.
+          # Idempotent: nếu đã có applicationId thì bỏ qua.
+          if ! grep -q 'applicationId = "com.beacheadvn.ayaka"' manager/app/build.gradle.kts; then
+            sed -i 's|^\( *\)namespace = "com.rifsxd.ksunext"$|\1namespace = "com.rifsxd.ksunext"\n\n    defaultConfig {\n        applicationId = "com.beacheadvn.ayaka"\n    }|' manager/app/build.gradle.kts
+            echo "[✔] Thêm applicationId = com.beacheadvn.ayaka"
+          else
+            echo "[✔] applicationId đã tồn tại"
+          fi
+
+          # --- 2. App name (chỉ dòng app_name, không đụng string khác) ---
+          # Hỗ trợ cả format <string name="app_name"> và <string name="app_name" translatable="false">
+          find manager/app/src/main/res/ -name "strings.xml" -exec sed -i \
+            -E 's~(<string name="app_name"[^>]*>)[^<]+(</string>)~\1Ayaka\2~' {} +
+          echo "[✔] app_name -> Ayaka"
+
+          # --- 3. Tiền tố tên APK: KernelSU_Next_ -> Ayaka_ ---
+          sed -i 's/KernelSU_Next_/Ayaka_/g' manager/app/build.gradle.kts
+          sed -i 's/KernelSU_Next_/Ayaka_/g' build.sh
+          sed -i 's/KernelSU_Next_/Ayaka_/g' manager/spoof
+          echo "[✔] Tên APK -> Ayaka_"
+
+          # --- 4. Keystore Release: key.jks -> ayaka.jks ---
+          # Local setup.sh
+          if [ -f "manager/setup.sh" ]; then
+            sed -i "s|KEYSTORE_FILE='key.jks'|KEYSTORE_FILE=\$MY_KEYSTORE_FILE|g" manager/setup.sh
+          fi
+          # CI workflows
+          for wf in ".github/workflows/build-manager.yml" ".github/workflows/build-manager-ci.yml"; do
+            if [ -f "$wf" ]; then
+              sed -i "s|echo KEYSTORE_FILE='key.jks'|echo KEYSTORE_FILE='${{ secrets.KEYSTORE_FILE }}'|g" "$wf"
+              sed -i "s|base64 -d > key.jks|base64 -d > ayaka.jks|g" "$wf"
+            fi
+          done
+          # .gitignore: thêm ayaka.jks (giữ key.jks)
+          if [ -f "manager/.gitignore" ]; then
+            grep -q "^ayaka.jks$" manager/.gitignore || echo "ayaka.jks" >> manager/.gitignore
+            grep -q "^key.jks$" manager/.gitignore || echo "key.jks" >> manager/.gitignore
+          fi
+          echo "[✔] Keystore Release -> ayaka.jks"
+
+          # --- 5. Kiểm tra kết quả ---
+          echo "=== Đếm app_name=Ayaka (mong 24) ==="
+          grep -rlE 'name="app_name"[^>]*>.*Ayaka<' manager/app/src/main/res | wc -l
+          echo "=== app_name còn KernelSU-Next (mong 0) ==="
+          grep -rlE 'name="app_name"[^>]*>.*KernelSU-Next<' manager/app/src/main/res | wc -l
+          echo "=== applicationId (mong com.beacheadvn.ayaka) ==="
+          grep -n "applicationId" manager/app/build.gradle.kts
+          echo "=== namespace (phải giữ com.rifsxd.ksunext) ==="
+          grep -n "namespace" manager/app/build.gradle.kts
+          echo "=== outputFileName (mong Ayaka_) ==="
+          grep -n "outputFileName" manager/app/build.gradle.kts
+
+      # 3. Commit và Push
+      - name: Commit and Push
+        run: |
+          cd ayaka_repo
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          git add .
+          if git diff-index --quiet HEAD; then
+            echo "Không có thay đổi cho nhánh $BRANCH."
+          else
+            git commit -m "chore($BRANCH): REBRAND Ayaka (applicationId + app_name + APK + keystore)"
+            git push origin HEAD:refs/heads/$BRANCH
+          fi
+
+      # 4. Kiểm tra
+      - name: KIỂM TRA
+        run: |
+          cd ayaka_repo
+          echo "--- KIỂM TRA NHÁNH: $BRANCH ---"
+          echo "••• app_name (Ayaka) ••••••••••••••••••••••••"
+          grep -rlE 'name="app_name"[^>]*>.*Ayaka<' manager/app/src/main/res | wc -l
+          echo "••• applicationId •••••••••••••••••••••••••••"
+          grep -n "applicationId" manager/app/build.gradle.kts
+          echo "••• namespace (phải giữ com.rifsxd.ksunext) ••••••••••••••••••••••"
+          grep -n "namespace" manager/app/build.gradle.kts
+          echo "••• outputFileName (Ayaka_) ••••••••••••••••••••••••••••••••"
+          grep -n "outputFileName" manager/app/build.gradle.kts
+          echo "••• build.sh (Ayaka_v*) ••••••••••••••••••••••••••••••••••••••"
+          grep -n "Ayaka_v" build.sh
+          echo "••• keystore (ayaka.jks / MY_KEYSTORE_FILE) ••••••••••••••••••••••"
+          grep -rn "ayaka.jks\|MY_KEYSTORE_FILE" manager/setup.sh .github/workflows/ 2>/dev/null
